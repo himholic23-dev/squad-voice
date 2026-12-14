@@ -108,5 +108,5 @@
     });
   }
   var ready = login().then(connect);
-  window.claude = { use: function (n) { return ready.then(function () { return n === 'room' ? roomMod() : n === 'db' ? dbMod : n === 'user' ? userMod : null; }); } };
+  window.claude = { api: post, use: function (n) { return ready.then(function () { return n === 'room' ? roomMod() : n === 'db' ? dbMod : n === 'user' ? userMod : null; }); } };
 })();

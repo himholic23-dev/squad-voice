@@ -1,8 +1,10 @@
 // Squad Voice self-host server. Zero dependencies: node server.js
-const http = require('http'), fs = require('fs'), path = require('path');
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const PORT = process.env.PORT || 3000;
 const ADMIN = (process.env.ADMIN_EMAIL || '').toLowerCase();
 const FILE = path.join(process.env.DATA_DIR || __dirname, 'data.json');
+const MEDIA = path.join(process.env.DATA_DIR || __dirname, 'media');
+const MAX_UP = 12 * 1024 * 1024;
 let data = { users: {}, db: {} };
 try { data = JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch (e) {}
 let dirty = false;
@@ -42,7 +44,9 @@ function pushSubs(col, id) {
 function canWrite(col, id, u) {
   if (col === 'players') return !!u.admin;
   if (col === 'orders') return !!u.admin || id === u.uid;
-  if (['seen', 'ledger', 'wallet', 'outbox'].includes(col)) return id === u.uid;
+  if (['seen', 'ledger', 'wallet', 'outbox', 'profiles', 'follows', 'roomfollows'].includes(col)) return id === u.uid;
+  if (col === 'moments') return id.startsWith(u.uid + '_');
+  if (col === 'rooms') return true;
   return false;
 }
 const OK = { ok: true };
@@ -91,9 +95,31 @@ function api(b) {
     case 'unsub': c.subs.delete(String(b.sid)); return OK;
     case 'set': {
       const col = String(b.path || ''), id = String(b.id || '');
+      if (col === 'rooms') {
+        const old = (data.db.rooms || {})[id], nd = b.data;
+        if (!old || !nd || typeof nd !== 'object' || nd.id !== old.id || nd.owner !== old.owner) return { error: 'forbidden' };
+        const staff = old.owner === u.uid || (old.admins && old.admins[u.uid]);
+        if (!staff) return { error: 'forbidden' };
+        if (old.owner !== u.uid && JSON.stringify(nd.admins || {}) !== JSON.stringify(old.admins || {})) return { error: 'forbidden' };
+      }
       if (!col || !id || !canWrite(col, id, u)) return { error: 'forbidden' };
       if (JSON.stringify(b.data).length > 256000) return { error: 'too_big' };
-      (data.db[col] = data.db[col] || {})[id] = b.data; dirty = true; pushSubs(col, id); return OK;
+      data.db[col] = data.db[col] || {};
+      if (b.data === null) delete data.db[col][id]; else data.db[col][id] = b.data;
+      dirty = true; pushSubs(col, id); return OK;
+    }
+    case 'newroom': {
+      const name = String(b.name || '').trim().slice(0, 24) || 'Room';
+      let id; do { id = String(1000000 + Math.floor(Math.random() * 9000000)); } while ((data.db.rooms || {})[id]);
+      const seats = [4, 6, 8].includes(b.seats) ? b.seats : 8;
+      const room = { id, name, owner: b.uid, admins: {}, pic: '', seats, theme: 0, created: Date.now(), music: { queue: [], idx: -1, playing: false, startedAt: 0, pos: 0 } };
+      (data.db.rooms = data.db.rooms || {})[id] = room; dirty = true; pushSubs('rooms', id);
+      return { room };
+    }
+    case 'delroom': {
+      const r = (data.db.rooms || {})[b.id];
+      if (!r || r.owner !== b.uid) return { error: 'forbidden' };
+      delete data.db.rooms[b.id]; dirty = true; pushSubs('rooms', b.id); return OK;
     }
     case 'get': { const v = (data.db[b.path] || {})[b.id]; return { exists: !!v, d: v || null }; }
   }
@@ -130,6 +156,47 @@ http.createServer((req, res) => {
     req.on('end', () => {
       let out; try { out = api(JSON.parse(body)); } catch (e) { out = { error: 'bad_json' }; }
       res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(out));
+    });
+    return;
+  }
+  if (url.pathname === '/time') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); return res.end(JSON.stringify({ t: Date.now() })); }
+  if (url.pathname === '/upload' && req.method === 'POST') {
+    const uid = req.headers['x-uid'];
+    if (!uid || !data.users[uid]) { res.writeHead(401); return res.end('{"error":"auth"}'); }
+    const ct = String(req.headers['content-type'] || '').toLowerCase().split(';')[0];
+    const ext = ((String(url.searchParams.get('name') || '').match(/\.([a-z0-9]{2,5})$/i) || [])[1] || '').toLowerCase();
+    const okx = ['mp3', 'm4a', 'wav', 'ogg', 'aac', 'flac', 'webm', 'opus'];
+    const cmap = { 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/aac': 'aac', 'audio/flac': 'flac', 'audio/webm': 'webm', 'audio/opus': 'opus' };
+    const e = okx.includes(ext) ? ext : cmap[ct];
+    if (!e) { res.writeHead(415); return res.end('{"error":"type"}'); }
+    const chunks = []; let size = 0, dead = false;
+    req.on('data', d => { size += d.length; if (size > MAX_UP) { dead = true; res.writeHead(413); res.end('{"error":"too_big"}'); req.destroy(); } else chunks.push(d); });
+    req.on('end', () => {
+      if (dead) return;
+      const f = crypto.randomBytes(8).toString('hex') + '.' + e;
+      try { fs.mkdirSync(MEDIA, { recursive: true }); } catch (x) {}
+      fs.writeFile(path.join(MEDIA, f), Buffer.concat(chunks), err => { res.writeHead(err ? 500 : 200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(err ? { error: 'io' } : { file: f })); });
+    });
+    return;
+  }
+  if (url.pathname.startsWith('/media/')) {
+    const f = url.pathname.slice(7);
+    if (!/^[a-f0-9]+\.(mp3|m4a|wav|ogg|aac|flac|webm|opus)$/.test(f)) { res.writeHead(404); return res.end(); }
+    const p = path.join(MEDIA, f);
+    fs.stat(p, (er, st) => {
+      if (er) { res.writeHead(404); return res.end(); }
+      const ct = { mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav', ogg: 'audio/ogg', aac: 'audio/aac', flac: 'audio/flac', webm: 'audio/webm', opus: 'audio/ogg' }[f.split('.').pop()];
+      const rg = req.headers.range && /bytes=(\d*)-(\d*)/.exec(req.headers.range);
+      if (rg) {
+        let s0 = rg[1] ? parseInt(rg[1], 10) : 0, en = rg[2] ? parseInt(rg[2], 10) : st.size - 1;
+        if (en >= st.size) en = st.size - 1;
+        if (isNaN(s0) || s0 > en) { res.writeHead(416); return res.end(); }
+        res.writeHead(206, { 'Content-Type': ct, 'Accept-Ranges': 'bytes', 'Content-Range': 'bytes ' + s0 + '-' + en + '/' + st.size, 'Content-Length': en - s0 + 1 });
+        fs.createReadStream(p, { start: s0, end: en }).pipe(res);
+      } else {
+        res.writeHead(200, { 'Content-Type': ct, 'Accept-Ranges': 'bytes', 'Content-Length': st.size });
+        fs.createReadStream(p).pipe(res);
+      }
     });
     return;
   }

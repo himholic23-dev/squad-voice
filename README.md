@@ -25,3 +25,27 @@ command `node server.js`). They give you an https:// link. Share it with friends
 - Coins, charm and gifts are tracked by the server rules in server.js; payments are manual
   (users request a Gold pack, admin approves). No payment gateway is connected.
 - Room chat and gift animations are live only (not saved). Private chats and wallets are saved in data.json.
+
+## v2 features
+- Ranking page (Home > Ranking): Popularity (Today / Yesterday / Celebrity / Annual), VIP, Room. Couple, BFF, Family are "coming soon".
+- Gift panel in the voice room: recipients, tabs, quantity, Send. 1 charm = 5 coins gifted.
+- Profile: picture, name, age, country (Me > tap your picture, or Edit profile).
+- Moments (post text), Follow / Following, Lucky Spin (free coins once a day).
+- Host controls: the first person in a room is host. Host can mute or remove players and change the room theme.
+- Games on the Home tab are placeholders.
+
+## v3
+- Charm icons are drawn as SVG (star, diamond, crowns, star-bursts) with the level number on each icon. Charm Levels page has Charm Levels and Active Levels tabs.
+- Charm icon shows in chat (room chat and Chats) but not on voice room seats.
+- Admin panel opens only from Me > Gold shop > Admin panel (admins only).
+- Gift animations: small gifts float up; big gifts (car, plane, rocket, crown, lion, diamond) play full-screen effects with a chime.
+- Gold return: after sending a gift you can get some gold back (up to 3x for Lottery gifts, less for others). It is random and mostly small.
+
+## v4
+- Rooms are saved on the server and never disappear when empty. Each room gets a unique 7-digit ID. Create with + > Create room (name, photo, 4/6/8 mic seats).
+- The owner can make admins (tap a person in the room > Make room admin). Owner and admins can rename the room, change its photo/seats/theme, mute people, move them off the mic and remove them. Only the owner can delete the room or manage admins.
+- Mic order: people join as audience and tap an empty seat to take the mic. Only seated people can speak or be heard.
+- Mic and Speaker are two separate buttons (🎤/🔇 and 🔊/🔇).
+- Follow a room from inside it. The room list has Popular, Recents, Following and Mine tabs plus search by name or ID.
+- Music (owner/admins): add YouTube links, Spotify links or upload a song file (up to 12 MB). Uploaded songs and YouTube stay in sync for everyone in the room. Spotify plays in each person's own player (full songs need a Spotify login).
+- Uploaded songs are stored in DATA_DIR/media. On free hosts the disk resets on redeploy, so use a persistent disk if you want to keep songs and rooms.
